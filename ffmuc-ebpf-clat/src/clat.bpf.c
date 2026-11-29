@@ -123,7 +123,7 @@ static __always_inline int compare_prefix_96(struct in6_addr *addr1, struct in6_
  * Egress
  */
 
-static int update_tcp_4to6(struct __sk_buff *skb, __u32 offset) {
+static __always_inline int update_tcp_4to6(struct __sk_buff *skb, __u32 offset) {
 	if (bpf_l4_csum_replace(skb, offset + offsetof(struct tcphdr, check), 0, l4_pseudo_csum_4to6(),
 	                        BPF_F_PSEUDO_HDR)) {
 		DEBUG_PRINT("Failed to update L4 checksum");
@@ -132,7 +132,7 @@ static int update_tcp_4to6(struct __sk_buff *skb, __u32 offset) {
 	return TC_ACT_OK;
 }
 
-static int update_udp_4to6(struct __sk_buff *skb, __u32 offset) {
+static __always_inline int update_udp_4to6(struct __sk_buff *skb, __u32 offset) {
 	/* Technically we're supposed to drop UDP packets with a checksum of zero here since IPv6
 	 * has no checksum of its own, but with WireGuard there's no risk of packet corruption so
 	 * we can just let it through and convert back on the other end. */
@@ -144,7 +144,7 @@ static int update_udp_4to6(struct __sk_buff *skb, __u32 offset) {
 	return TC_ACT_OK;
 }
 
-static int update_icmp_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr *ip6) {
+static __always_inline int update_icmp_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr *ip6) {
 	if (!ip6) {
 		return TC_ACT_SHOT;
 	}
@@ -277,7 +277,7 @@ static int update_icmp_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr 
 	return TC_ACT_OK;
 }
 
-static int update_l4_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr *ip6) {
+static __always_inline int update_l4_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr *ip6) {
 	if (!ip6) {
 		return TC_ACT_SHOT;
 	}
