@@ -195,6 +195,11 @@ local function clat_mtu(conf, mtu)
 end
 
 local function uci_delete(config, section, option)
+	-- uci.delete fails when there is nothing to delete. A node without a
+	-- tunnel deletes the same options in every run, so only log real errors.
+	if uci.get(config, section, option) == nil then
+		return
+	end
 	if not uci.delete(config, section, option) then
 		util.log(
 			"uci.delete(" .. tostring(config) .. ", " .. tostring(section) .. ", " .. tostring(option) .. ") failed"
