@@ -233,6 +233,7 @@ check "no fallback before FALLBACK_DELAY" '! in_fallback'
 at 130; run                   # fallback: accept all, R2 answers
 check "fallback after FALLBACK_DELAY" 'in_fallback'
 check "default route through the other router during the fallback" '[ "$(tail -n 1 "$SIM/known")" = "$R2" ]'
+check "no router removal: the router did not time out" '[ ! -s "$SIM/goodbye" ]'
 at 135; up "$R1"; ra "$R1"    # the router of the selected gateway starts
 at 138; ra "$R2"              # netifd installs the route of R2 again
 at 140; run                   # timer during the fallback
@@ -260,6 +261,12 @@ at 120; ra "$R1"; run
 down "$R1"                    # its router advertisements stop, the route stays
 at 430; run
 check "fallback after RA_TIMEOUT" 'in_fallback'
+/bin/sleep 0.2                # ra-goodbye runs in the background
+check "router lifetime 0 for the timed out router, its prefix, only on the client ports" \
+	'[ "$(cat "$SIM/goodbye")" = "-s fe80::525400aa0100 -m $R1 -n 3 -t 3 -p 2001:db8:1::/64 client0 eth0.1" ]'
+at 431; run
+/bin/sleep 0.2
+check "only one router removal during the fallback" '[ "$(wc -l < "$SIM/goodbye")" -eq 1 ]'
 at 435; up "$R1"; ra "$R1"; ra "$R2"
 at 440; run
 final_state
