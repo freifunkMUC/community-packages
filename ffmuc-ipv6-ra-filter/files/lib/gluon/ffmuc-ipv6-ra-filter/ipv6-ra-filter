@@ -455,12 +455,13 @@ start_deprecate() {
 	echo "$!" > "$DEPRECATE_FILE.job"
 }
 
-# The selected router sent no router advertisement for RA_TIMEOUT seconds.
-# Remove it on the local clients and deprecate its prefixes there, so that
-# the clients do not keep a dead default router until its lifetime ends. Send
-# in its name, like after a gateway change, and only out of the local client
-# ports. $1: the MAC addresses of the selected router.
-goodbye_timed_out_router() {
+# The fallback starts: the node lost the selected router. Remove it on the
+# local clients and deprecate its prefixes there, so that the clients do not
+# keep a dead default router until its lifetime ends. Send in its name, like
+# after a gateway change, and only out of the local client ports. The
+# fallback starts once per router loss, so this runs once.
+# $1: the MAC addresses of the selected router.
+goodbye_lost_router() {
 	local ports routers="" router prefixes pargs="" prefix
 
 	ports="$(get_client_ports)"
@@ -480,7 +481,7 @@ goodbye_timed_out_router() {
 		contains "$pargs" "-p $prefix" || pargs="$pargs -p $prefix"
 	done
 	for router in $routers; do
-		log "Removing the timed out router ${router%,*} (${router#*,}) on the local clients: $ports"
+		log "Removing the lost router ${router%,*} (${router#*,}) on the local clients: $ports"
 		# shellcheck disable=SC2086
 		"$RA_GOODBYE" -s "${router%,*}" -m "${router#*,}" -n 3 -t 3 \
 			$pargs $ports >/dev/null 2>&1 &
@@ -635,13 +636,10 @@ if [ "$(uci -q get network.client6.proto)" = dhcpv6 ]; then
 		solicit=1
 	elif [ "$gw_changed" = 0 ]; then
 		reason=""
-		timed_out=0
 		[ -n "$missing_since" ] && [ $((now - missing_since)) -ge "$FALLBACK_DELAY" ] &&
 			reason="No IPv6 default route through gateway $gw."
-		if [ $((now - last_seen)) -ge "$RA_TIMEOUT" ]; then
+		[ $((now - last_seen)) -ge "$RA_TIMEOUT" ] &&
 			reason="No router advertisement from gateway $gw for $((now - last_seen)) seconds."
-			timed_out=1
-		fi
 		if [ -n "$starting" ]; then
 			:
 		elif [ -n "$reason" ]; then
@@ -649,7 +647,7 @@ if [ "$(uci -q get network.client6.proto)" = dhcpv6 ]; then
 			use_fallback=1
 			log "$reason Accepting all router advertisements."
 			# Before restart_client6: it removes the routes of the node
-			[ "$timed_out" = 1 ] && goodbye_timed_out_router "$want"
+			goodbye_lost_router "$want"
 		elif [ -n "$missing_since" ] && ! renew_running &&
 			nsol="$(next_solicit "$missing_since")" && [ "$now" -ge "$nsol" ]; then
 			read -r n _ 2>/dev/null < "$SOLICIT_FILE" || n=0
