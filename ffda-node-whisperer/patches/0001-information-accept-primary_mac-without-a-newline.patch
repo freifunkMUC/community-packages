@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: awlx <awlx@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 21:48:10 +0100
+Subject: [PATCH] information: accept primary_mac without a newline
+
+Gluon from 2015 wrote /lib/gluon/core/sysconfig/primary_mac without a
+newline at the end. Nodes that were set up then still have this 17-byte
+file. node-whisperer wanted 18 bytes, so on these nodes it did not send
+the node_id and logged an error every 30 s.
+---
+ src/information.c | 2 +-
+ src/util.c        | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/information.c b/src/information.c
+index d24f1c3..d251c8f 100644
+--- a/src/information.c
++++ b/src/information.c
+@@ -61,7 +61,7 @@ int node_whisperer_information_node_id_collect(uint8_t *buffer, size_t buffer_si
+ 		return ret;
+ 	}
+ 
+-	if (node_id_ascii_len < 18) {
++	if (node_id_ascii_len < 17) {
+ 		free(node_id_ascii);
+ 		return -1;
+ 	}
+diff --git a/src/util.c b/src/util.c
+index abbf1c1..e65ca6f 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -39,7 +39,7 @@ int nw_parse_mac_address_ascii(char *mac_address_ascii, uint8_t *mac_address) {
+ 	int values[6];
+ 	int i;
+ 
+-	if (strlen(mac_address_ascii) < 18) {
++	if (strlen(mac_address_ascii) < 17) {
+ 		return -1;
+ 	}
+ 
