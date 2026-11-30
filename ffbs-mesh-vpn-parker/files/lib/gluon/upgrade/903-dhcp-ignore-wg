@@ -1,4 +1,11 @@
 #!/bin/sh
+# A routing node has its client addresses on br-client and on each wg_c*
+# tunnel. The kernel can report a tunnel as the arrival interface of a query
+# to a client address. dnsmasq then dropped the query with
+# except-interface=wg_c* (site-ffm#1059). The firewall rejects DNS from the
+# tunnels (zone vpn_parker) and from the WAN. dnsmasq also ignores queries
+# that arrive on the WAN (br-wan).
 uci del_list dhcp.@dnsmasq[0].notinterface='wg_c*'
-uci add_list dhcp.@dnsmasq[0].notinterface='wg_c*'
+uci del_list dhcp.@dnsmasq[0].notinterface='br-wan'
+uci add_list dhcp.@dnsmasq[0].notinterface='br-wan'
 uci commit dhcp

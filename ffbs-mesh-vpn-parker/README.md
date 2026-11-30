@@ -105,6 +105,16 @@ The node does not change an address for this. Thus no two nodes use the same add
 The code is in `/usr/share/lua/parker/dhcpnak.lua`.
 `lua5.1 tests/dhcpnak-test.lua` tests the hold with and without 464XLAT.
 
+DNS on the client addresses
+---------------------------
+
+A routing node has its client addresses on br-client and on each `wg_c*` tunnel.
+The kernel can report a tunnel as the arrival interface of a query to a client address.
+Thus dnsmasq must not ignore the `wg_c*` interfaces. If it does, it drops these queries.
+The firewall rejects DNS from the tunnels (zone `vpn_parker`) and from the WAN.
+dnsmasq also ignores queries that arrive on br-wan (`/lib/gluon/upgrade/903-dhcp-ignore-wg`).
+`tests/dns-client-addr-test.sh` tests the answers of dnsmasq on the client addresses and on the WAN.
+
 IPv6 after a gateway change
 ---------------------------
 
