@@ -9,7 +9,7 @@ This package implements RFC 6145-compliant IPv4-to-IPv6 translation using eBPF p
 ## Features
 
 - **eBPF-based translation**: High-performance packet translation using kernel eBPF programs
-- **TC hook integration**: Attaches to network interface ingress for packet processing
+- **tcx hooks**: Attaches to ingress and egress of the interface with tcx (Linux 6.6 or later). tcx does not use qdiscs, so the CLAT works together with the qdiscs of `simple-tc` (mesh VPN bandwidth limit), in any start order. The CLAT gives each packet to the next filter (`TCX_NEXT`), so the bandwidth limit still applies
 - **RFC 6145 compliance**: Follows standard IPv4-to-IPv6 translation rules
 - **Configurable prefixes**: Supports custom local and remote IPv6 prefixes
 - **Fragment handling**: Translates TCP and UDP fragments in both directions (RFC 7915 IPv6 Fragment header). Drops fragmented ICMP (RFC 7915 section 1.3)
@@ -65,7 +65,7 @@ The respondd module adds the values of all interfaces together and sends them in
 
 - `libbpf`: BPF library for userspace programs
 - `bpftool` v7.5 or later: BPF program compilation and management
-- Kernel with eBPF and TC support
+- Linux 6.6 or later (tcx), libbpf 1.3 or later
 
 ## Build Requirements
 
@@ -82,5 +82,5 @@ The respondd module adds the values of all interfaces together and sends them in
     TCP and UDP are not affected.
 - The route MTU for IPv4 must be at least 28 bytes below the interface MTU (20 for the larger header, 8 for the fragment header)
 - Downstream (IPv4-to-IPv6) translation only
-- Requires root privileges for TC operations
+- Requires root privileges to attach the tcx hooks
 - No handling of packets with local source/destination yet

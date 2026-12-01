@@ -3,13 +3,16 @@
 
 Starts ebpf-clat on a TUN device (no L2 header, like WireGuard), sends one
 packet in each direction, and checks the stats file, the respondd output, and
-the cleanup at SIGTERM. Needs root, a kernel with eBPF and clsact, the built
-clat and respondd.so (see e2e.sh).
+the cleanup at SIGTERM. The device has the qdiscs of simple-tc (mesh VPN
+bandwidth limit) before the CLAT starts: both must work together. Needs root,
+a kernel with tcx (6.6 or later), tc, the built clat and respondd.so (see
+e2e.sh).
 """
 import ctypes
 import fcntl
 import json
 import os
+import re
 import select
 import socket
 import struct
@@ -73,6 +76,12 @@ def respondd_statistics():
     return json.loads(json_c.json_object_to_json_string(providers[0].provider()))
 
 
+def tc_sent_packets(*args):
+    out = subprocess.run(["tc", "-s"] + list(args), capture_output=True, text=True).stdout
+    m = re.search(r"Sent \d+ bytes (\d+) pkt", out)
+    return int(m.group(1)) if m else None
+
+
 def check(cond, msg):
     if not cond:
         print("FAIL:", msg)
@@ -85,6 +94,11 @@ def main():
     subprocess.run(["ip", "addr", "add", LOCAL4 + "/32", "dev", IFNAME], check=True)
     subprocess.run(["ip", "route", "add", REMOTE4 + "/32", "dev", IFNAME], check=True)
     ifindex = socket.if_nametoindex(IFNAME)
+    # The same qdiscs and filter as `simple-tc clat0 12000 1500`.
+    for cmd in ("qdisc add dev %s ingress" % IFNAME,
+                "filter add dev %s parent ffff: basic action police rate 12mbit burst 64k drop" % IFNAME,
+                "qdisc add dev %s root tbf rate 1500kbit burst 2k latency 50ms" % IFNAME):
+        subprocess.run(["tc"] + cmd.split(), check=True)
 
     check(respondd_statistics() == {}, "clat data without a running CLAT")
 
@@ -131,12 +145,20 @@ def main():
             time.sleep(0.1)
         check(got == want, "respondd: got %s, want %s" % (got, want))
         print("respondd statistics:", json.dumps(got))
+
+        # The CLAT passes the packets on to the qdiscs and filters.
+        police = tc_sent_packets("filter", "show", "dev", IFNAME, "ingress") or 0
+        check(police >= 2, "ingress police did not see the packets")
+        tbf = tc_sent_packets("qdisc", "show", "dev", IFNAME, "root") or 0
+        check(tbf >= 1, "egress tbf did not see the packet")
     finally:
         clat.terminate()
         clat.wait(timeout=5)
 
     check(not os.path.exists(STATS), "stats file stays after SIGTERM")
     check(respondd_statistics() == {}, "clat data after stop")
+    police = tc_sent_packets("filter", "show", "dev", IFNAME, "ingress")
+    check(police is not None, "ingress police filter removed by the CLAT")
     print("e2e-test: OK")
 
 
