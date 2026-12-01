@@ -66,8 +66,8 @@ int main(int argc, char **argv) {
 
 	const int iface = atoi(argv[1]);
 	struct clat_bpf *skel;
-	int err;
-	bool ingress_hooked = false, egress_hooked = false;
+	int err = 0;
+	struct bpf_link *ingress = NULL, *egress = NULL;
 	char ifname[IF_NAMESIZE], stats_path[PATH_MAX] = "";
 	struct sigaction sa = { .sa_handler = sig_int };
 	unsigned int ticks = 0;
@@ -84,39 +84,23 @@ int main(int argc, char **argv) {
 	inet_pton(AF_INET6, argv[2], &skel->bss->CLAT_PREFIX);
 	inet_pton(AF_INET6, argv[3], &skel->bss->PLAT_PREFIX);
 
-	LIBBPF_OPTS(bpf_tc_hook, ingress_hook, .ifindex = iface, .attach_point = BPF_TC_INGRESS);
-	err = bpf_tc_hook_create(&ingress_hook);
-	if (err && err != -EEXIST) {
-		fprintf(stderr, "Failed to create ingress hook: %d\n", err);
-		goto cleanup;
-	}
-	ingress_hooked = true;
-
-	LIBBPF_OPTS(bpf_tc_opts, ingress_tc_opts, .handle = 1, .priority = 1);
-	ingress_tc_opts.prog_fd = bpf_program__fd(skel->progs.clat_ingress_6to4);
-	err = bpf_tc_attach(&ingress_hook, &ingress_tc_opts);
-	if (err) {
+	/* tcx does not use qdiscs: the CLAT and the qdiscs of simple-tc can exist
+	 * together, in any order. The kernel removes the links when we exit. */
+	ingress = bpf_program__attach_tcx(skel->progs.clat_ingress_6to4, iface, NULL);
+	if (!ingress) {
+		err = -errno;
 		fprintf(stderr, "Failed to attach ingress hook: %d\n", err);
 		goto cleanup;
 	}
 
-	LIBBPF_OPTS(bpf_tc_hook, egress_hook, .ifindex = iface, .attach_point = BPF_TC_EGRESS);
-	err = bpf_tc_hook_create(&egress_hook);
-	if (err && err != -EEXIST) {
-		fprintf(stderr, "Failed to create egress hook: %d\n", err);
-		goto cleanup;
-	}
-	egress_hooked = true;
-
-	LIBBPF_OPTS(bpf_tc_opts, egress_tc_opts, .handle = 1, .priority = 1);
-	egress_tc_opts.prog_fd = bpf_program__fd(skel->progs.clat_egress_4to6);
-	err = bpf_tc_attach(&egress_hook, &egress_tc_opts);
-	if (err) {
+	egress = bpf_program__attach_tcx(skel->progs.clat_egress_4to6, iface, NULL);
+	if (!egress) {
+		err = -errno;
 		fprintf(stderr, "Failed to attach egress hook: %d\n", err);
 		goto cleanup;
 	}
 
-	/* procd stops the service with SIGTERM: also detach the hooks then. */
+	/* procd stops the service with SIGTERM: also remove the stats file then. */
 	if (sigaction(SIGINT, &sa, NULL) || sigaction(SIGTERM, &sa, NULL)) {
 		err = errno;
 		fprintf(stderr, "Can't set signal handler: %s\n", strerror(errno));
@@ -138,27 +122,11 @@ int main(int argc, char **argv) {
 		sleep(1);
 	}
 
-	ingress_tc_opts.flags = ingress_tc_opts.prog_fd = ingress_tc_opts.prog_id = 0;
-	err = bpf_tc_detach(&ingress_hook, &ingress_tc_opts);
-	if (err) {
-		fprintf(stderr, "Failed to detach TC: %d\n", err);
-		goto cleanup;
-	}
-
-	egress_tc_opts.flags = egress_tc_opts.prog_fd = egress_tc_opts.prog_id = 0;
-	err = bpf_tc_detach(&egress_hook, &egress_tc_opts);
-	if (err) {
-		fprintf(stderr, "Failed to detach TC: %d\n", err);
-		goto cleanup;
-	}
-
 cleanup:
 	if (stats_path[0])
 		unlink(stats_path);
-	if (ingress_hooked)
-		bpf_tc_hook_destroy(&ingress_hook);
-	if (egress_hooked)
-		bpf_tc_hook_destroy(&egress_hook);
+	bpf_link__destroy(ingress);
+	bpf_link__destroy(egress);
 	clat_bpf__destroy(skel);
 	return -err;
 }

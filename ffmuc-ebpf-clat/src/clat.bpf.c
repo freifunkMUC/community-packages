@@ -294,8 +294,7 @@ static __always_inline int update_l4_4to6(struct __sk_buff *skb, __u32 offset, s
 	}
 }
 
-SEC("tc")
-int clat_egress_4to6(struct __sk_buff *skb) {
+static __always_inline int egress_4to6(struct __sk_buff *skb) {
 	if (skb->protocol != __bpf_constant_htons(ETH_P_IP)) {
 		DEBUG_PRINT("Skipping non-IPv4 packet");
 		return TC_ACT_OK;
@@ -848,8 +847,7 @@ static int __always_inline update_l3_6to4(struct __sk_buff *skb, __u32 l3_offset
 	return TC_ACT_OK;
 }
 
-SEC("tc")
-int clat_ingress_6to4(struct __sk_buff *skb) {
+static __always_inline int ingress_6to4(struct __sk_buff *skb) {
 	if (skb->protocol != __bpf_constant_htons(ETH_P_IPV6)) {
 		DEBUG_PRINT("Skipping non-IPv6 packet");
 		return TC_ACT_OK;
@@ -968,4 +966,20 @@ int clat_ingress_6to4(struct __sk_buff *skb) {
 	count_translated(CLAT_STATS_6TO4, bpf_ntohs(ip_new.tot_len));
 	DEBUG_PRINT("Translated ingress packet");
 	return TC_ACT_OK;
+}
+
+/* tcx runs before the qdiscs of the interface. TCX_PASS would skip their
+ * filters (for example the policing of simple-tc), so pass with TCX_NEXT. */
+static __always_inline int tcx_verdict(int ret) {
+	return ret == TC_ACT_OK ? TCX_NEXT : ret;
+}
+
+SEC("tcx/egress")
+int clat_egress_4to6(struct __sk_buff *skb) {
+	return tcx_verdict(egress_4to6(skb));
+}
+
+SEC("tcx/ingress")
+int clat_ingress_6to4(struct __sk_buff *skb) {
+	return tcx_verdict(ingress_6to4(skb));
 }
