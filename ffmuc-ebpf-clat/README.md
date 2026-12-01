@@ -75,7 +75,11 @@ The respondd module adds the values of all interfaces together and sends them in
 
 ## Limitations
 
-- Does not translate fragmented ICMP, or fragments with IPv6 extension headers
+- Does not translate fragmented ICMP, or fragments with IPv6 extension headers.
+    The ICMPv6 checksum covers the length of the full message, and only the last fragment tells that length.
+    To translate fragmented ICMP, the CLAT must reassemble the packet first, and a stateless TC program cannot do that.
+    Effect: a ping above the IPv4 route MTU without DF (for example `ping -s 1320` at a route MTU of 1347) gets no answer.
+    TCP and UDP are not affected.
 - The route MTU for IPv4 must be at least 28 bytes below the interface MTU (20 for the larger header, 8 for the fragment header)
 - Downstream (IPv4-to-IPv6) translation only
 - Requires root privileges for TC operations
