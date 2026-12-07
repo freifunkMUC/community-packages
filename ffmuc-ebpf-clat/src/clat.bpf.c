@@ -132,10 +132,80 @@ static __always_inline int update_tcp_4to6(struct __sk_buff *skb, __u32 offset) 
 	return TC_ACT_OK;
 }
 
-static __always_inline int update_udp_4to6(struct __sk_buff *skb, __u32 offset) {
-	/* Technically we're supposed to drop UDP packets with a checksum of zero here since IPv6
-	 * has no checksum of its own, but with WireGuard there's no risk of packet corruption so
-	 * we can just let it through and convert back on the other end. */
+#define UDP_CSUM_CHUNK 256
+#define UDP_CSUM_MAX_CHUNKS 8
+
+/* Compute the full IPv4 UDP checksum (pseudo-header, header and payload) and write it.
+ * Packets longer than UDP_CSUM_CHUNK * UDP_CSUM_MAX_CHUNKS bytes are dropped. */
+static __always_inline int fill_udp_csum_4(struct __sk_buff *skb, __u32 l3_off, __u32 offset) {
+	__be16 udp_len_be;
+	__be32 pseudo[3];
+	__u8 buf[UDP_CSUM_CHUNK];
+
+	if (bpf_skb_load_bytes(skb, offset + offsetof(struct udphdr, len), &udp_len_be, sizeof(udp_len_be)) ||
+	    bpf_skb_load_bytes(skb, l3_off + offsetof(struct iphdr, saddr), pseudo, 2 * sizeof(__be32))) {
+		return TC_ACT_SHOT;
+	}
+	__u32 udp_len = bpf_ntohs(udp_len_be);
+	if (udp_len < sizeof(struct udphdr) || udp_len > skb->len - offset ||
+	    udp_len > UDP_CSUM_CHUNK * UDP_CSUM_MAX_CHUNKS) {
+		DEBUG_PRINT("Dropping zero-checksum UDP packet with unsupported length");
+		return TC_ACT_SHOT;
+	}
+	pseudo[2] = bpf_htonl((IPPROTO_UDP << 16) | udp_len);
+
+	__s64 sum = bpf_csum_diff(NULL, 0, pseudo, sizeof(pseudo), 0);
+	for (__u32 i = 0; i < UDP_CSUM_MAX_CHUNKS; i++) {
+		__u32 pos = i * UDP_CSUM_CHUNK;
+		if (pos >= udp_len) {
+			break;
+		}
+		__u32 n = udp_len - pos;
+		if (n > UDP_CSUM_CHUNK) {
+			n = UDP_CSUM_CHUNK;
+		}
+		/* Same value for 1 <= n <= 256, but the verifier can see the bounds without a branch. */
+		n = ((n - 1) & (UDP_CSUM_CHUNK - 1)) + 1;
+		/* Zero padding makes an odd tail correct and keeps the sum length a multiple of 4. */
+		__builtin_memset(buf, 0, sizeof(buf));
+		if (bpf_skb_load_bytes(skb, offset + pos, buf, n)) {
+			return TC_ACT_SHOT;
+		}
+		sum = bpf_csum_diff(NULL, 0, (__be32 *)buf, sizeof(buf), (__wsum)sum);
+		if (sum < 0) {
+			return TC_ACT_SHOT;
+		}
+	}
+
+	__sum16 check = csum_fold_helper((__wsum)sum);
+	if (check == 0) {
+		check = 0xffff;
+	}
+	if (bpf_skb_store_bytes(skb, offset + offsetof(struct udphdr, check), &check, sizeof(check), 0)) {
+		return TC_ACT_SHOT;
+	}
+	return TC_ACT_OK;
+}
+
+static __always_inline int update_udp_4to6(struct __sk_buff *skb, __u32 l3_off, __u32 offset, int is_frag) {
+	/* A zero IPv4 UDP checksum (e.g. ESP-in-UDP, RFC 3948) is invalid in IPv6, and an
+	 * incremental update of zero gives a wrong checksum. The remote NAT64 keeps it, so
+	 * stateful firewalls behind it mark the packet invalid. Compute the full checksum
+	 * first (RFC 7915 section 4.5). This is not possible for fragments, so drop those. */
+	__sum16 old_check;
+	if (bpf_skb_load_bytes(skb, offset + offsetof(struct udphdr, check), &old_check, sizeof(old_check))) {
+		return TC_ACT_SHOT;
+	}
+	if (old_check == 0) {
+		if (is_frag) {
+			DEBUG_PRINT("Dropping fragmented zero-checksum UDP packet");
+			return TC_ACT_SHOT;
+		}
+		int ret = fill_udp_csum_4(skb, l3_off, offset);
+		if (ret != TC_ACT_OK) {
+			return ret;
+		}
+	}
 	if (bpf_l4_csum_replace(skb, offset + offsetof(struct udphdr, check), 0, l4_pseudo_csum_4to6(),
 	                        BPF_F_PSEUDO_HDR)) {
 		DEBUG_PRINT("Failed to update L4 checksum");
@@ -277,7 +347,8 @@ static __always_inline int update_icmp_4to6(struct __sk_buff *skb, __u32 offset,
 	return TC_ACT_OK;
 }
 
-static __always_inline int update_l4_4to6(struct __sk_buff *skb, __u32 offset, struct ipv6hdr *ip6) {
+static __always_inline int update_l4_4to6(struct __sk_buff *skb, __u32 l3_off, __u32 offset, struct ipv6hdr *ip6,
+		int is_frag) {
 	if (!ip6) {
 		return TC_ACT_SHOT;
 	}
@@ -285,7 +356,7 @@ static __always_inline int update_l4_4to6(struct __sk_buff *skb, __u32 offset, s
 	case IPPROTO_TCP:
 		return update_tcp_4to6(skb, offset);
 	case IPPROTO_UDP:
-		return update_udp_4to6(skb, offset);
+		return update_udp_4to6(skb, l3_off, offset, is_frag);
 	case IPPROTO_ICMP:
 		return update_icmp_4to6(skb, offset, ip6);
 	default:
@@ -364,7 +435,7 @@ static __always_inline int egress_4to6(struct __sk_buff *skb) {
 	offset += sizeof(struct ethhdr);
 #endif
 	if (frag_off == 0) {
-		int ret = update_l4_4to6(skb, offset, &ip6_new);
+		int ret = update_l4_4to6(skb, l3_off, offset, &ip6_new, is_frag);
 		if (ret != TC_ACT_OK) {
 			return ret;
 		}
