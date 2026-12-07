@@ -13,6 +13,7 @@ This package implements RFC 6145-compliant IPv4-to-IPv6 translation using eBPF p
 - **RFC 6145 compliance**: Follows standard IPv4-to-IPv6 translation rules
 - **Configurable prefixes**: Supports custom local and remote IPv6 prefixes
 - **Fragment handling**: Translates TCP and UDP fragments in both directions (RFC 7915 IPv6 Fragment header). Drops fragmented ICMP (RFC 7915 section 1.3)
+- **UDP checksum 0**: IPv4 UDP may have checksum 0 (for example IPsec NAT-T, RFC 3948). IPv6 does not allow this, so the CLAT computes the full checksum (RFC 7915 section 4.5)
 
 ## Configuration
 
@@ -80,6 +81,9 @@ The respondd module adds the values of all interfaces together and sends them in
     To translate fragmented ICMP, the CLAT must reassemble the packet first, and a stateless TC program cannot do that.
     Effect: a ping above the IPv4 route MTU without DF (for example `ping -s 1320` at a route MTU of 1347) gets no answer.
     TCP and UDP are not affected.
+- Drops fragmented IPv4 UDP with checksum 0 (and zero-checksum UDP longer than 2048 bytes).
+    The checksum covers all fragments, and a stateless TC program sees only one.
+    Linux IPsec NAT-T sends no such packets: it fragments the inner packet before the encapsulation.
 - The route MTU for IPv4 must be at least 28 bytes below the interface MTU (20 for the larger header, 8 for the fragment header)
 - Downstream (IPv4-to-IPv6) translation only
 - Requires root privileges to attach the tcx hooks
