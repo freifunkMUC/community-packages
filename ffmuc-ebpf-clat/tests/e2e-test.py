@@ -2,11 +2,11 @@
 """End-to-end test of the CLAT counters.
 
 Starts ebpf-clat on a TUN device (no L2 header, like WireGuard), sends one
-packet in each direction, and checks the stats file, the respondd output, and
-the cleanup at SIGTERM. The device has the qdiscs of simple-tc (mesh VPN
-bandwidth limit) before the CLAT starts: both must work together. Needs root,
-a kernel with tcx (6.6 or later), tc, the built clat and respondd.so (see
-e2e.sh).
+packet in each direction, and checks the stats file, the respondd output,
+the cleanup at SIGTERM, and IPv4 UDP with checksum 0. The device has the
+qdiscs of simple-tc (mesh VPN bandwidth limit) before the CLAT starts: both
+must work together. Needs root, a kernel with tcx (6.6 or later), tc, the
+built clat and respondd.so (see e2e.sh).
 """
 import ctypes
 import fcntl
@@ -28,6 +28,7 @@ LOCAL4 = "192.0.0.1"
 REMOTE4 = "198.51.100.7"
 STATS = "/var/run/ebpf-clat/" + IFNAME
 PAYLOAD = b"hello clat"
+SO_NO_CHECK = 11
 
 
 def csum(data):
@@ -86,6 +87,40 @@ def check(cond, msg):
     if not cond:
         print("FAIL:", msg)
         sys.exit(1)
+
+
+def read_udp6(fd, timeout):
+    """Return the IPv6 UDP packets and IPv6 fragments that leave the tunnel."""
+    pkts = []
+    end = time.time() + timeout
+    while time.time() < end:
+        if select.select([fd], [], [], 0.1)[0]:
+            pkt = os.read(fd, 65535)
+            if pkt[0] >> 4 == 6 and pkt[6] in (17, 44):
+                pkts.append(pkt)
+    return pkts
+
+
+def check_zero_udp_checksum(fd):
+    """IPv4 UDP with checksum 0 (RFC 768, for example IPsec NAT-T) must leave
+    with a valid IPv6 UDP checksum, because IPv6 does not allow checksum 0."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, SO_NO_CHECK, 1)
+    sock.bind((LOCAL4, 4500))
+    for size in (0, 1, 255, 256, 257, 1000, 1400):
+        sock.sendto(os.urandom(size), (REMOTE4, 4500))
+        pkts = read_udp6(fd, 0.5)
+        check(len(pkts) == 1 and pkts[0][6] == 17, "zero checksum, %d B: no IPv6 UDP packet" % size)
+        pkt = pkts[0]
+        udp = pkt[40:]
+        pseudo = pkt[8:40] + struct.pack("!I3xB", len(udp), 17)
+        ok = udp[6:8] != b"\0\0" and csum(pseudo + udp) == 0
+        check(ok, "zero checksum, %d B: wrong IPv6 UDP checksum" % size)
+    # A fragmented datagram with checksum 0 cannot be fixed per fragment. The
+    # CLAT drops it (RFC 7915 4.5), no fragment leaves with a wrong checksum.
+    sock.sendto(os.urandom(3000), (REMOTE4, 4500))
+    check(read_udp6(fd, 0.5) == [], "zero checksum, fragmented: packets leave the tunnel")
+    sock.close()
 
 
 def main():
@@ -151,6 +186,8 @@ def main():
         check(police >= 2, "ingress police did not see the packets")
         tbf = tc_sent_packets("qdisc", "show", "dev", IFNAME, "root") or 0
         check(tbf >= 1, "egress tbf did not see the packet")
+
+        check_zero_udp_checksum(fd)
     finally:
         clat.terminate()
         clat.wait(timeout=5)
