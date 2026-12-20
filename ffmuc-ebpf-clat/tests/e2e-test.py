@@ -3,7 +3,7 @@
 
 Starts ebpf-clat on a TUN device (no L2 header, like WireGuard), sends one
 packet in each direction, and checks the stats file, the respondd output,
-the cleanup at SIGTERM, and IPv4 UDP with checksum 0. The device has the
+the cleanup at SIGTERM, IPv4 UDP with checksum 0, and ICMPv6 errors. The device has the
 qdiscs of simple-tc (mesh VPN bandwidth limit) before the CLAT starts: both
 must work together. Needs root, a kernel with tcx (6.6 or later), tc, the
 built clat and respondd.so (see e2e.sh).
@@ -53,6 +53,15 @@ def udp6(src, dst, sport, dport, payload):
     udp = udp[:6] + struct.pack("!H", csum(pseudo + udp)) + udp[8:]
     hdr = struct.pack("!IHBB", 6 << 28, length, 17, 64) + src + dst
     return hdr + udp
+
+
+def icmp6_error(inner):
+    """ICMPv6 port unreachable from the remote host about the packet inner."""
+    src, dst = v6(PLAT_PREFIX, REMOTE4), v6(CLAT_PREFIX, LOCAL4)
+    icmp = struct.pack("!BBHI", 1, 4, 0, 0) + inner
+    pseudo = src + dst + struct.pack("!I3xB", len(icmp), 58)
+    icmp = icmp[:2] + struct.pack("!H", csum(pseudo + icmp)) + icmp[4:]
+    return struct.pack("!IHBB", 6 << 28, len(icmp), 58, 64) + src + dst + icmp
 
 
 def open_tun(name):
@@ -123,6 +132,40 @@ def check_zero_udp_checksum(fd):
     sock.close()
 
 
+def check_icmp_errors(fd):
+    """An ICMPv6 error arrives as ICMPv4 only if its inner packet is one that
+    the CLAT sent. Otherwise the inner header stays untranslated."""
+    raw = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x0800))
+    raw.bind((IFNAME, 0x0800))
+
+    def received():
+        pkts = []
+        while select.select([raw], [], [], 0.5)[0]:
+            pkt, addr = raw.recvfrom(65535)
+            if addr[2] != socket.PACKET_OUTGOING and pkt[9] == 1:
+                pkts.append(pkt)
+        return pkts
+
+    ours, remote = v6(CLAT_PREFIX, LOCAL4), v6(PLAT_PREFIX, REMOTE4)
+    good = udp6(ours, remote, 4000, 5000, PAYLOAD)
+    os.write(fd, icmp6_error(good))
+    pkts = received()
+    check(len(pkts) == 1, "ICMPv6 error: not translated")
+    pkt = pkts[0]
+    check(struct.unpack("!H", pkt[2:4])[0] == len(pkt) and csum(pkt[20:]) == 0, "ICMPv6 error: wrong length or checksum")
+    inner = pkt[28:]
+    addrs = socket.inet_aton(LOCAL4) + socket.inet_aton(REMOTE4)
+    check(inner[0] >> 4 == 4 and inner[12:20] == addrs, "ICMPv6 error: wrong inner header")
+
+    other = v6("2001:db8:99::", LOCAL4)
+    for name, inner in (("no IPv6 header", b"\x45" + good[1:]),
+                        ("wrong source prefix", udp6(other, remote, 4000, 5000, PAYLOAD)),
+                        ("wrong destination prefix", udp6(ours, other, 4000, 5000, PAYLOAD))):
+        os.write(fd, icmp6_error(inner))
+        check(received() == [], "ICMPv6 error, inner packet with %s: not dropped" % name)
+    raw.close()
+
+
 def main():
     fd = open_tun(IFNAME)
     subprocess.run(["ip", "link", "set", IFNAME, "up"], check=True)
@@ -188,6 +231,7 @@ def main():
         check(tbf >= 1, "egress tbf did not see the packet")
 
         check_zero_udp_checksum(fd)
+        check_icmp_errors(fd)
     finally:
         clat.terminate()
         clat.wait(timeout=5)

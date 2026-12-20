@@ -564,8 +564,8 @@ static int __always_inline update_inner_6to4(struct __sk_buff *skb, __u32 offset
 	ENSURE_MEM_VALID(ip6_inner);
 
 	if (ip6_inner->version != 6) {
-		DEBUG_PRINT("Skipping packet with invalid embedded IPv6 header version in ICMP error packet");
-		return TC_ACT_OK;
+		DEBUG_PRINT("Dropping packet with invalid embedded IPv6 header version in ICMP error packet");
+		return TC_ACT_SHOT;
 	}
 
 	/* Load IPv6 addresses to stack to avoid misaligned 4-byte packet access
@@ -580,13 +580,13 @@ static int __always_inline update_inner_6to4(struct __sk_buff *skb, __u32 offset
 
 	/* saddr and daddr of the embedded IPv6 header are swapped, as it must be a packet we sent. */
 	if (!compare_prefix_96(&ip6_inner_saddr, &CLAT_PREFIX)) {
-		DEBUG_PRINT("Skipping due to wrong source prefix in embedded IPv6 header in ICMP error packet");
-		return TC_ACT_OK;
+		DEBUG_PRINT("Dropping due to wrong source prefix in embedded IPv6 header in ICMP error packet");
+		return TC_ACT_SHOT;
 	}
 
 	if (!compare_prefix_96(&ip6_inner_daddr, &PLAT_PREFIX)) {
-		DEBUG_PRINT("Skipping due to wrong destination prefix in embedded IPv6 header in ICMP error packet");
-		return TC_ACT_OK;
+		DEBUG_PRINT("Dropping due to wrong destination prefix in embedded IPv6 header in ICMP error packet");
+		return TC_ACT_SHOT;
 	}
 
 	struct iphdr ip_inner_new;
