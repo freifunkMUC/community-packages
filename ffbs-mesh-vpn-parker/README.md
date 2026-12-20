@@ -503,6 +503,9 @@ DHCPv4 option 42. That option carries IPv4 addresses only, so hostnames
 and IPv6 addresses cannot be used here — unlike in `ntp_servers`, which
 configures the node's own clock.
 
+The node itself uses only `ntp_servers`. It ignores NTP servers that it gets
+via DHCP, because a wrong clock breaks the WireGuard handshakes.
+
 When it is unset, a single IPv4 address in `ntp_servers` is passed on to
 clients instead.
 
