@@ -14,8 +14,6 @@ start_instance() {
 		echo "Cannot find interface ${iface}" 1>&2
 		return 2
 	fi
-	# In multi-site operation each tunnel translates into the xlat range
-	# of its own site (written by parker-sites).
 	local conf="/tmp/xlat_range6.${iface}"
 	[ -r "$conf" ] || conf=/tmp/xlat_range6
 	if [ ! -r "$conf" ]; then
@@ -48,6 +46,14 @@ start_service() {
 	ifaces=$(wg show all public-key | cut -f1)
 
 	for iface in $ifaces; do
+		case "$iface" in
+			wg_c*)
+				case "${iface#wg_c}" in
+					''|*[!0-9]*) continue ;;
+				esac
+				;;
+			*) continue ;;
+		esac
 		start_instance "$iface"
 	done
 }
