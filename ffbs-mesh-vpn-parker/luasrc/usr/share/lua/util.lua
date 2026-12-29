@@ -81,9 +81,15 @@ function util.prefer_ipv6()
 	-- Check whether the WAN has an IPv6 default route. If it has, we want to
 	-- reach our concentrators over IPv6, otherwise over IPv4.
 	-- This mirrors what checkuplink of ffmuc-mesh-vpn-wireguard-vxlan does.
+	--
+	-- A route limited to a source prefix ("default from ...", as the qmi
+	-- proto handler adds it) does not count. The kernel chooses the source
+	-- address for Wireguard without a look at that prefix. As soon as the
+	-- node has its Freifunk address, it takes that one, and the route does
+	-- not match.
 
 	for line in string.gmatch(util.check_output("ip -6 route show table 1"), "[^\n]+") do
-		if string.find(line, "^default") then
+		if string.find(line, "^default") and not string.find(line, "^default from ") then
 			return true
 		end
 	end
