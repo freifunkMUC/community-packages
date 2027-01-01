@@ -35,6 +35,7 @@ package.preload["util"] = function()
 		read_file = function(p) return fs[p] end,
 		write_file = function(p, d) fs[p] = d end,
 		log = function(m) table.insert(logs, m) end,
+		shell_quote = function(v) return "'" .. tostring(v):gsub("'", "'\\''") .. "'" end,
 		check_output = function(cmd)
 			if cmd:find("resolve") then return "[2001:db8::3]:40000" end
 			if cmd:find("config_server") then return "broker.example" end

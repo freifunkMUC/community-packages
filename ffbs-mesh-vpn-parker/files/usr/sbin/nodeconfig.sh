@@ -39,7 +39,8 @@ if [ ! -s /etc/parker/wg-privkey ]; then
 	$LOGGER No Wireguard private key found, generating...
 	mkdir -p /etc/parker
 	rm -f /etc/parker/wg-pubkey
-	wg genkey > /etc/parker/wg-privkey.tmp
+	# Only root may read the private key.
+	(umask 077 && wg genkey > /etc/parker/wg-privkey.tmp)
 	sync
 	mv /etc/parker/wg-privkey.tmp /etc/parker/wg-privkey
 	$LOGGER Wireguard private key generated

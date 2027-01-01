@@ -60,6 +60,8 @@ local posix = require("posix")
 local util = require("util")
 local carry = require("parker.carry")
 local switchguard = require("parker.switchguard")
+local validate = require("parker.validate")
+local q = util.shell_quote
 
 local TMPDIR = "/tmp/ff-Ohb0ba0u"
 local CONF = TMPDIR .. "/noderoute.json"
@@ -207,7 +209,8 @@ local function guard_config(path)
 	end
 	local changed = false
 	for name, site in pairs(conf.sites) do
-		local rec = read_switch(name)
+		-- The name is part of a file name. nodeconfig.lua rejects the answer.
+		local rec = validate.is_name(name) and read_switch(name)
 		if rec then
 			local conc = find_by(conf.concentrators, "id", site.concentrator)
 			local action = switchguard.decide(rec, site, conc, os.time(), T)
@@ -309,7 +312,7 @@ end
 -- "rc <exit code>", then the answer and the messages of wget.
 local function report_switch(name, iface, pgw)
 	local server = output("uci -q get parker.nodeconfig.config_server"):match("%S+")
-	local key = output("wg show " .. iface .. " public-key"):match("%S+")
+	local key = output("wg show " .. q(iface) .. " public-key"):match("%S+")
 	if not server or not key then
 		return
 	end
@@ -347,8 +350,7 @@ end
 -- The pgw names resolve only through the WAN resolver. Thus resolve them
 -- in a child process under gluon-wan-dns, with the code of nodeconfig.lua.
 local function resolve(endpoint)
-	local ep = output("gluon-wan-dns lua /usr/share/lua/parker-sites.lua resolve '"
-		.. endpoint:gsub("'", "") .. "'"):match("%S+")
+	local ep = output("gluon-wan-dns lua /usr/share/lua/parker-sites.lua resolve " .. q(endpoint)):match("%S+")
 	return ep
 end
 
@@ -359,11 +361,11 @@ local function switch_pgw(name, iface, pgw, from)
 		log("site " .. name .. ": cannot resolve " .. pgw.endpoint)
 		return false
 	end
-	for old in output("wg show " .. iface .. " peers"):gmatch("%S+") do
-		sh("wg set " .. iface .. " peer " .. old .. " remove")
+	for old in output("wg show " .. q(iface) .. " peers"):gmatch("%S+") do
+		sh("wg set " .. q(iface) .. " peer " .. q(old) .. " remove")
 	end
-	if not sh("wg set " .. iface .. " peer " .. pgw.pubkey .. " endpoint " .. ep
-			.. " persistent-keepalive " .. T.keepalive .. " allowed-ips ::/0,0.0.0.0/0") then
+	if not sh("wg set " .. q(iface) .. " peer " .. q(pgw.pubkey) .. " endpoint " .. q(ep)
+			.. " persistent-keepalive " .. q(T.keepalive) .. " allowed-ips ::/0,0.0.0.0/0") then
 		log("site " .. name .. ": wg set failed for " .. pgw.name)
 		return false
 	end
@@ -646,20 +648,20 @@ local function apply(conf, names, db, iface, tbl, up, active, now)
 	db.addrs = {}
 	for i, name in ipairs(names) do
 		local site = conf.sites[name]
-		sh("ip -6 addr replace " .. site.address6 .. "/64 dev " .. CLIENT_IF .. " nodad")
+		sh("ip -6 addr replace " .. q(site.address6 .. "/64") .. " dev " .. CLIENT_IF .. " nodad")
 		table.insert(db.addrs, site.address6)
 		-- Client to client stays on br-client, also between sites.
 		table.insert(rules, "pref " .. (RULE_MIN + 50 + i) .. " iif " .. CLIENT_IF .. " to " .. site.range6
 			.. " lookup main")
 		if iface[name] then
 			-- The site address as /128 on the tunnel: the probe source.
-			sh("ip -6 addr replace " .. site.address6 .. "/128 dev " .. iface[name])
-			sh("ip -6 route replace fe80::/64 dev " .. iface[name])
+			sh("ip -6 addr replace " .. q(site.address6 .. "/128") .. " dev " .. q(iface[name]))
+			sh("ip -6 route replace fe80::/64 dev " .. q(iface[name]))
 			-- Each pgw of the site through the site tunnel, also while the
 			-- main default route is on the other tunnel.
 			for _, pgw in ipairs(site.pgws or {}) do
 				if pgw.address6 then
-					sh("ip -6 route replace " .. pgw.address6 .. "/128 dev " .. iface[name])
+					sh("ip -6 route replace " .. q(pgw.address6 .. "/128") .. " dev " .. q(iface[name]))
 				end
 			end
 			sh("ip -6 route replace default " .. next_hop(conf, name, db.sites[name]) .. "dev " .. iface[name]
@@ -845,6 +847,15 @@ local function tick(db)
 	sh("mkdir -p " .. STATE)
 	local raw = util.read_file(CONF) or ""
 	local conf = json.parse(raw)
+	if is_multisite(conf) then
+		local valid, why = validate.fields(conf)
+		if not valid then
+			-- nodeconfig.lua has checked the file: keep what is set up.
+			log("noderoute.json rejected: " .. why)
+			util.sleep(T.full_every)
+			return
+		end
+	end
 	if not is_multisite(conf) then
 		if db.sites then
 			cleanup(db, conf)

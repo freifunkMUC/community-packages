@@ -6,6 +6,7 @@ local limits = require("parker.limits")
 local ragoodbye = require("parker.ragoodbye")
 local tunnels = require("parker.tunnels")
 local util = require("util")
+local q = util.shell_quote
 local uci = require("uci")
 
 local RT_PROTO = "23"
@@ -122,9 +123,9 @@ local function set_client_route(iface, conc)
 	-- puts an unreachable route on the WAN prefix of the node.
 	return os.execute(
 		"ip -6 r replace default via "
-			.. conc["address6"]
+			.. q(conc["address6"])
 			.. " dev "
-			.. iface
+			.. q(iface)
 			.. " proto "
 			.. RT_PROTO
 			.. " table "
@@ -148,7 +149,7 @@ local function set_wg_route(iface, conc, mtu4)
 		util.write_file(ROUTE4_FILE, route4)
 	end
 	res = res
-		+ os.execute("ip -6 r replace default via " .. conc["address6"] .. " dev " .. iface .. " proto " .. RT_PROTO)
+		+ os.execute("ip -6 r replace default via " .. q(conc["address6"]) .. " dev " .. q(iface) .. " proto " .. RT_PROTO)
 	return res + set_client_route(iface, conc)
 end
 
