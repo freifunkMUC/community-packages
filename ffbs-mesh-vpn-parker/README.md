@@ -190,6 +190,14 @@ default route in table 1 (IPv6 first), for example `wwan0`.
 cannot read the MTU, it sends 1280. `nodeconfig.lua` and `status` use the
 same device.
 
+The qmi proto handler adds the IPv6 default route only for the source
+prefix of the modem (`default from ...`). The kernel chooses the source
+address of the tunnel packets without a look at this prefix. As soon as
+the node has its Freifunk address, it takes that one, and the packets have
+no route. Thus `prefer_ipv6()` ignores such routes, and the tunnels use
+IPv4. `lua5.1 tests/prefer-ipv6-test.lua` (in the package directory) tests
+this.
+
 Client limits and event mode
 ----------------------------
 
